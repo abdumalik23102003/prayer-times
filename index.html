@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prayer Times</title>
+<style>
+  :root { --bg:#f5f3ee; --card:#fff; --text:#1d2a24; --muted:#6b7a72; --accent:#1f7a5a; --hl:#e3f3ec; --border:#e2ded3; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1713; --card:#17221c; --text:#e8efe9; --muted:#8fa196; --accent:#4cc79a; --hl:#1f3a2e; --border:#26362d; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:520px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { font-size:1.4rem; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:.9rem; min-height:1.3em; }
+  .next { background:var(--accent); color:#fff; border-radius:16px; padding:20px; margin:20px 0; text-align:center; }
+  .next .label { opacity:.85; font-size:.9rem; }
+  .next .name { font-size:1.8rem; font-weight:700; margin:4px 0; }
+  .next .count { font-size:1.4rem; font-variant-numeric:tabular-nums; }
+  ul { list-style:none; margin:0; padding:0; background:var(--card); border:1px solid var(--border); border-radius:16px; overflow:hidden; }
+  li { display:flex; justify-content:space-between; padding:14px 18px; border-bottom:1px solid var(--border); font-size:1.05rem; }
+  li:last-child { border-bottom:0; }
+  li.active { background:var(--hl); font-weight:700; color:var(--accent); }
+  li span:last-child { font-variant-numeric:tabular-nums; }
+  .controls { display:flex; gap:8px; flex-wrap:wrap; margin-top:20px; }
+  .controls > * { font:inherit; padding:10px 12px; border-radius:10px; border:1px solid var(--border); background:var(--card); color:var(--text); }
+  .controls input { flex:1 1 140px; min-width:0; }
+  .controls select { flex:1 1 100%; }
+  button { cursor:pointer; background:var(--accent) !important; color:#fff !important; border-color:var(--accent) !important; }
+  .err { color:#c0392b; margin-top:12px; font-size:.9rem; }
+  footer { margin-top:24px; color:var(--muted); font-size:.8rem; text-align:center; }
+  footer a { color:inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🕌 Prayer Times</h1>
+  <div class="sub" id="place">Detecting your location…</div>
+  <div class="sub" id="dates"></div>
+
+  <div class="next">
+    <div class="label">Next prayer</div>
+    <div class="name" id="nextName">—</div>
+    <div class="count" id="nextCount">--:--:--</div>
+  </div>
+
+  <ul id="list"></ul>
+
+  <div class="controls">
+    <input id="city" placeholder="City (e.g. Tashkent)">
+    <input id="country" placeholder="Country (e.g. Uzbekistan)">
+    <button id="go">Search</button>
+    <select id="method" aria-label="Calculation method">
+      <option value="">Auto (best for location)</option>
+      <option value="3">Muslim World League</option>
+      <option value="2">ISNA (North America)</option>
+      <option value="5">Egyptian General Authority</option>
+      <option value="4">Umm Al-Qura (Makkah)</option>
+      <option value="1">Univ. of Islamic Sciences, Karachi</option>
+      <option value="13">Diyanet (Turkey)</option>
+      <option value="7">Tehran</option>
+      <option value="12">France (UOIF)</option>
+      <option value="14">Russia (Spiritual Admin. of Muslims)</option>
+    </select>
+  </div>
+  <div class="err" id="err"></div>
+
+  <footer>Data: <a href="https://aladhan.com/prayer-times-api" target="_blank" rel="noopener">AlAdhan API</a> · runs fully in your browser</footer>
+</main>
+
+<script>
+const PRAYERS = ["Fajr","Sunrise","Dhuhr","Asr","Maghrib","Isha"];
+const $ = id => document.getElementById(id);
+let state = { times:null, tz:null };
+
+const saved = JSON.parse(localStorage.getItem("pt") || "{}");
+if (saved.method) $("method").value = saved.method;
+if (saved.city) $("city").value = saved.city;
+if (saved.country) $("country").value = saved.country;
+
+function save(extra) { localStorage.setItem("pt", JSON.stringify({ ...saved, ...extra, method:$("method").value })); }
+
+function today() {
+  const d = new Date();
+  return `${String(d.getDate()).padStart(2,"0")}-${String(d.getMonth()+1).padStart(2,"0")}-${d.getFullYear()}`;
+}
+
+async function load(url, placeLabel) {
+  $("err").textContent = "";
+  const m = $("method").value;
+  if (m) url += (url.includes("?") ? "&" : "?") + "method=" + m;
+  try {
+    const r = await fetch(url);
+    const j = await r.json();
+    if (j.code !== 200) throw new Error(j.data || "Request failed");
+    const d = j.data;
+    state.times = d.timings;
+    state.tz = d.meta.timezone;
+    $("place").textContent = `${placeLabel || state.tz} · ${d.meta.method.name}`;
+    $("dates").textContent = `${d.date.readable} · ${d.date.hijri.day} ${d.date.hijri.month.en} ${d.date.hijri.year} AH`;
+    render();
+  } catch (e) {
+    $("err").textContent = "Could not load prayer times: " + e.message;
+  }
+}
+
+function toMin(t) { const [h,m] = t.slice(0,5).split(":").map(Number); return h*60+m; }
+
+function nowInTz() {
+  const p = new Intl.DateTimeFormat("en-GB", { timeZone:state.tz, hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23" })
+    .formatToParts(new Date()).reduce((a,x)=>(a[x.type]=+x.value,a),{});
+  return p.hour*3600 + p.minute*60 + p.second;
+}
+
+function render() {
+  if (!state.times) return;
+  const now = nowInTz();
+  let next = PRAYERS.findIndex(p => toMin(state.times[p])*60 > now);
+  let secs;
+  if (next === -1) { next = 0; secs = toMin(state.times.Fajr)*60 + 86400 - now; }
+  else secs = toMin(state.times[PRAYERS[next]])*60 - now;
+
+  const current = (next + PRAYERS.length - 1) % PRAYERS.length;
+  $("list").innerHTML = PRAYERS.map((p,i) =>
+    `<li class="${i===current && p!=="Sunrise" ? "active":""}"><span>${p}</span><span>${state.times[p].slice(0,5)}</span></li>`).join("");
+
+  $("nextName").textContent = PRAYERS[next];
+  const h = Math.floor(secs/3600), m = Math.floor(secs%3600/60), s = secs%60;
+  $("nextCount").textContent = [h,m,s].map(n=>String(n).padStart(2,"0")).join(":");
+}
+
+function byCoords(lat, lon) {
+  load(`https://api.aladhan.com/v1/timings/${today()}?latitude=${lat}&longitude=${lon}`, "Your location");
+}
+
+function byCity() {
+  const city = $("city").value.trim(), country = $("country").value.trim();
+  if (!city || !country) { $("err").textContent = "Enter both city and country."; return; }
+  save({ city, country });
+  load(`https://api.aladhan.com/v1/timingsByCity/${today()}?city=${encodeURIComponent(city)}&country=${encodeURIComponent(country)}`, `${city}, ${country}`);
+}
+
+function start() {
+  if (saved.city && saved.country) return byCity();
+  if (!navigator.geolocation) { $("place").textContent = "Enter a city below."; return; }
+  navigator.geolocation.getCurrentPosition(
+    pos => byCoords(pos.coords.latitude, pos.coords.longitude),
+    () => { $("place").textContent = "Location unavailable — enter a city below."; }
+  );
+}
+
+$("go").onclick = byCity;
+$("city").onkeydown = $("country").onkeydown = e => { if (e.key==="Enter") byCity(); };
+$("method").onchange = () => {
+  save({});
+  if ($("city").value && $("country").value) byCity(); else start();
+};
+setInterval(render, 1000);
+start();
+</script>
+</body>
+</html>
